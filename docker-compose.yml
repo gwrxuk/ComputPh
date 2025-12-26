@@ -1,0 +1,155 @@
+version: '3.8'
+
+# =============================================================================
+# Computational Biology & Drug Design Platform
+# =============================================================================
+
+services:
+  # ===========================================================================
+  # Main Computational Platform (GPU)
+  # ===========================================================================
+  compbio-gpu:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    image: compbio-platform:gpu
+    container_name: compbio-gpu
+    runtime: nvidia
+    environment:
+      - NVIDIA_VISIBLE_DEVICES=all
+      - CUDA_VISIBLE_DEVICES=0
+      - JUPYTER_ENABLE_LAB=yes
+    volumes:
+      - ./src:/app/src
+      - ./notebooks:/app/notebooks
+      - ./data:/app/data
+      - ./configs:/app/configs
+      - ./scripts:/app/scripts
+      - ./models:/app/models
+    ports:
+      - "8888:8888"     # Jupyter Lab
+      - "6006:6006"     # TensorBoard
+      - "5000:5000"     # API Server
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    networks:
+      - compbio-network
+    restart: unless-stopped
+
+  # ===========================================================================
+  # CPU-Only Platform (for systems without GPU)
+  # ===========================================================================
+  compbio-cpu:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.cpu
+    image: compbio-platform:cpu
+    container_name: compbio-cpu
+    environment:
+      - JUPYTER_ENABLE_LAB=yes
+    volumes:
+      - ./src:/app/src
+      - ./notebooks:/app/notebooks
+      - ./data:/app/data
+      - ./configs:/app/configs
+      - ./scripts:/app/scripts
+    ports:
+      - "8889:8888"     # Jupyter Lab (different port)
+    networks:
+      - compbio-network
+    profiles:
+      - cpu
+    restart: unless-stopped
+
+  # ===========================================================================
+  # Molecular Visualization Server
+  # ===========================================================================
+  mol-viewer:
+    image: quay.io/biocontainers/pymol:2.5.0
+    container_name: mol-viewer
+    volumes:
+      - ./data:/data
+    ports:
+      - "5001:5001"
+    networks:
+      - compbio-network
+    profiles:
+      - visualization
+    restart: unless-stopped
+
+  # ===========================================================================
+  # Database for Results & Metadata
+  # ===========================================================================
+  postgres:
+    image: postgres:16-alpine
+    container_name: compbio-db
+    environment:
+      POSTGRES_USER: compbio
+      POSTGRES_PASSWORD: compbio_secure_pass
+      POSTGRES_DB: drug_design
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./docker/init-db.sql:/docker-entrypoint-initdb.d/init.sql
+    ports:
+      - "5432:5432"
+    networks:
+      - compbio-network
+    profiles:
+      - full
+    restart: unless-stopped
+
+  # ===========================================================================
+  # Redis for Caching & Job Queue
+  # ===========================================================================
+  redis:
+    image: redis:7-alpine
+    container_name: compbio-redis
+    volumes:
+      - redis_data:/data
+    ports:
+      - "6379:6379"
+    networks:
+      - compbio-network
+    profiles:
+      - full
+    restart: unless-stopped
+
+  # ===========================================================================
+  # MLflow for Experiment Tracking
+  # ===========================================================================
+  mlflow:
+    image: ghcr.io/mlflow/mlflow:v2.9.0
+    container_name: compbio-mlflow
+    environment:
+      - MLFLOW_TRACKING_URI=sqlite:///mlflow.db
+    volumes:
+      - mlflow_data:/mlflow
+    ports:
+      - "5002:5000"
+    command: mlflow server --host 0.0.0.0 --port 5000
+    networks:
+      - compbio-network
+    profiles:
+      - full
+    restart: unless-stopped
+
+# =============================================================================
+# Networks
+# =============================================================================
+networks:
+  compbio-network:
+    driver: bridge
+
+# =============================================================================
+# Volumes
+# =============================================================================
+volumes:
+  postgres_data:
+  redis_data:
+  mlflow_data:
+
